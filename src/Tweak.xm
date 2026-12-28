@@ -68,31 +68,22 @@ void cancelCountdown() {
 
 			if (!ctr) return nil;
 			
-			// Obtain wallpaper views.
+			// Obtain wallpaper views safely across iOS 13 - iOS 16+ (including PaperBoardUI).
 			SBFWallpaperView *ls = nil, *hs = nil, *both = nil;
-			if (%c(SBWWallpaperViewController)) {
-				// iOS 15.x / 16.x
-				SBWWallpaperViewController *vc = MSHookIvar<SBWWallpaperViewController *>(ctr, "_wallpaperViewController");
-				if (vc) {
-					ls = vc.lockscreenWallpaperView;
-					hs = vc.homescreenWallpaperView;
-					both = vc.sharedWallpaperView;
-				}
+			id vc = nil;
+			Ivar vcIvar = class_getInstanceVariable([ctr class], "_wallpaperViewController");
+			if (vcIvar) {
+				vc = object_getIvar(ctr, vcIvar);
 			}
-			else if (%c(SBWallpaperViewController)) {
-				// iOS 14.x
-				SBWallpaperViewController *vc = MSHookIvar<SBWallpaperViewController *>(ctr, "_wallpaperViewController");
-				if (vc) {
-					ls = vc.lockscreenWallpaperView;
-					hs = vc.homescreenWallpaperView;
-					both = vc.sharedWallpaperView;
-				}
+			id target = vc ?: ctr;
+			if ([target respondsToSelector:@selector(lockscreenWallpaperView)]) {
+				ls = [target performSelector:@selector(lockscreenWallpaperView)];
 			}
-			else {
-				// iOS 13.x
-				ls = ctr.lockscreenWallpaperView;
-				hs = ctr.homescreenWallpaperView;
-				both = ctr.sharedWallpaperView;
+			if ([target respondsToSelector:@selector(homescreenWallpaperView)]) {
+				hs = [target performSelector:@selector(homescreenWallpaperView)];
+			}
+			if ([target respondsToSelector:@selector(sharedWallpaperView)]) {
+				both = [target performSelector:@selector(sharedWallpaperView)];
 			}
 			// We don't need to ensure singular call as the setup function checks if the provided view has been configured.
 			if (ls != nil && hs != nil) {

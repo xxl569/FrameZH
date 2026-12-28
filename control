@@ -5,7 +5,7 @@ Depends: firmware (>= 15.0), mobilesubstrate
 Conflicts: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Replaces: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Provides: com.zx02.frame.rootless
-Version: 3.0.1+zh.roothide1
+Version: 3.0.1+zh.roothide2
 Description: Frame 3.0 视频动态壁纸 roothide 原生修复版（arm64 + arm64e 双架构通用，移除 /var/jb 硬编码路径与 LookinServer 调试残留，修复空图层崩溃，安装自动尝试刷新图标缓存，支持 iPhone 8 Plus / SE 3 / 11 等设备）。
 Maintainer: xxl569
 Author: Zerui Chen (ZX02)

@@ -71,7 +71,7 @@ void rescheduleCountdown();
     else {
       // Only reschedule count down if we're not in a folder.
       SBIconController *ctr = [%c(SBIconController) sharedInstanceIfExists];
-      if (ctr._openFolderController == nil) {
+      if (!ctr || ![ctr respondsToSelector:@selector(_openFolderController)] || ctr._openFolderController == nil) {
         rescheduleCountdown();
       }
       // Play homescreen.
