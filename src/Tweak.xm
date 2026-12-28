@@ -1,433 +1,326 @@
 #import <AVFoundation/AVFoundation.h>
-#import <version.h>
+#import <objc/runtime.h>
 #import <substrate.h>
-#import <dlfcn.h>
 #import "SpringBoard.h"
 #import "Globals.h"
 #import "Frame.h"
-#import "UIView+.h"
+#import "Utils.h"
 #import "DeviceStates.h"
 
-#pragma mark - Global Vars
-void const *playerLayerKey;
-SBHomeScreenViewController *homeScreenVC = nil;
-// The countdown timer for the fade animation.
-NSTimer *timer;
+static char kFramePlayerLayerKey;
 
-#pragma mark - Global Functions
-
-// Helper function that sets up wallpaper FRAME in the given wallpaperView.
-void setupWallpaperPlayer(SBFWallpaperView *wallpaperView, bool isLockscreenView) {
-	// Attempt to retrieve associated AVPlayerLayer.
-	AVPlayerLayer *playerLayer = (AVPlayerLayer *) objc_getAssociatedObject(wallpaperView, &playerLayerKey);
-	
-	// No existing playerLayer? Init
-	if (playerLayer == nil) {
-		playerLayer = [FRAME addInView: wallpaperView isLockscreen: isLockscreenView];
-		// Save playerLayer as an associated object of the wallpaperView.
-		objc_setAssociatedObject(wallpaperView, &playerLayerKey, playerLayer, OBJC_ASSOCIATION_RETAIN);
-	}
+static inline NSInteger frame_osMajorVersion(void) {
+    static NSInteger major = 0;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        major = [[NSProcessInfo processInfo] operatingSystemVersion].majorVersion;
+    });
+    return major;
 }
 
-void adjustWallpaperPlayer(SBFWallpaperView *wallpaperView) {
-	// Attempt to retrieve associated playerLayer.
-	AVPlayerLayer *playerLayer = (AVPlayerLayer *) objc_getAssociatedObject(wallpaperView, &playerLayerKey);
-	if (!playerLayer) return;
-	// Adjust playerLayer to fit the wallpaperView.
-	playerLayer.frame = wallpaperView.bounds;
+static inline BOOL frame_isModernIOS(void) {
+    return frame_osMajorVersion() >= 16;
 }
 
-// Functions to implement a debounced timer for the fade animation.
-void rescheduleCountdown() {
-	if (FRAME.enabled && FRAME.fadeEnabled) {
-		[timer invalidate];
-		timer = [NSTimer scheduledTimerWithTimeInterval: FRAME.fadeInactivity repeats: false block: ^(NSTimer *timer) {
-			[NSNotificationCenter.defaultCenter postNotificationName: @"Fade" object: @true userInfo: nil];
-		}];
-		[NSRunLoop.currentRunLoop addTimer: timer forMode: NSDefaultRunLoopMode];
-	}
+static void setupWallpaperPlayer(UIView *containerView, bool isLockscreenView) {
+    if (!containerView || ![NSThread isMainThread]) return;
+
+    AVPlayerLayer *playerLayer = (AVPlayerLayer *)objc_getAssociatedObject(containerView, &kFramePlayerLayerKey);
+    if (!playerLayer) {
+        playerLayer = [FRAME addInView:containerView isLockscreen:isLockscreenView];
+        if (playerLayer) {
+            objc_setAssociatedObject(containerView, &kFramePlayerLayerKey, playerLayer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    } else {
+        if (playerLayer.superlayer != containerView.layer) {
+            [containerView.layer insertSublayer:playerLayer atIndex:0];
+        }
+        playerLayer.frame = containerView.bounds;
+    }
 }
 
-void cancelCountdown() {
-	if (FRAME.enabled && FRAME.fadeEnabled) {
-		[timer invalidate];
-		timer = nil;
-		[NSNotificationCenter.defaultCenter postNotificationName: @"Fade" object: @false userInfo: nil];
-	}
+static void adjustWallpaperPlayer(UIView *containerView) {
+    if (!containerView || ![NSThread isMainThread]) return;
+
+    AVPlayerLayer *playerLayer = (AVPlayerLayer *)objc_getAssociatedObject(containerView, &kFramePlayerLayerKey);
+    if (!playerLayer) return;
+
+    if (playerLayer.superlayer != containerView.layer) {
+        [containerView.layer insertSublayer:playerLayer atIndex:0];
+    }
+    if (!CGRectEqualToRect(playerLayer.frame, containerView.bounds)) {
+        playerLayer.frame = containerView.bounds;
+    }
 }
 
-#pragma mark - Tweak
-%group Main
+#pragma mark - Common Hooks (iOS 15 & iOS 16+)
 
-	#pragma mark - Tweak: Add Player Layer
-	%hook SBWallpaperController
+%group Common
 
-		// Point of setup for wallpaper players.
-		+ (id) sharedInstance {
-			SBWallpaperController *ctr = %orig;
+%hook SpringBoard
 
-			if (!ctr) return nil;
-			
-			// Obtain wallpaper views safely across iOS 13 - iOS 16+ (including PaperBoardUI).
-			SBFWallpaperView *ls = nil, *hs = nil, *both = nil;
-			id vc = nil;
-			Ivar vcIvar = class_getInstanceVariable(object_getClass((id)ctr), "_wallpaperViewController");
-			if (vcIvar) {
-				vc = object_getIvar(ctr, vcIvar);
-			}
-			id target = vc ?: ctr;
-			if ([target respondsToSelector:@selector(lockscreenWallpaperView)]) {
-				ls = [target performSelector:@selector(lockscreenWallpaperView)];
-			}
-			if ([target respondsToSelector:@selector(homescreenWallpaperView)]) {
-				hs = [target performSelector:@selector(homescreenWallpaperView)];
-			}
-			if ([target respondsToSelector:@selector(sharedWallpaperView)]) {
-				both = [target performSelector:@selector(sharedWallpaperView)];
-			}
-			// We don't need to ensure singular call as the setup function checks if the provided view has been configured.
-			if (ls != nil && hs != nil) {
-				setupWallpaperPlayer(ls, true);
-				setupWallpaperPlayer(hs, false);
-			}
-			else if (both != nil) {
-				setupWallpaperPlayer(both, false);
-			}
-			return ctr;
-		}
-	%end
+- (void)applicationDidFinishLaunching:(id)application {
+    %orig;
+    // 启动完成后异步初始化状态机与播放器，彻底规避 dyld 启动期 watchdog 超时卡死。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [DeviceStates shared];
+        [Frame shared];
+    });
+}
 
-	%hook SBFWallpaperView
-
-		- (void) willMoveToWindow: (UIWindow *) window {
-			%orig;
-			// Setup wallpaper player.
-			// Only do this for coversheet window, which is not covered by the SBWallpaperController hook.
-			if ([window isKindOfClass: [%c(SBCoverSheetWindow) class]]) {
-				setupWallpaperPlayer(self, true);
-			}
-		}
-
-		- (void) layoutSubviews {
-			%orig;
-			if (!self.window || ![self.window isKindOfClass: [%c(SBCoverSheetWindow) class]]) return;
-
-			// Send playerLayer to front and match its frame to that of the current view.
-			// Note: for compatibility with SpringArtwork, we let SAViewController's view's layer stay atop :)
-			AVPlayerLayer *playerLayer = objc_getAssociatedObject(self, &playerLayerKey);
-			if (!playerLayer) return;
-
-			// Remove playerLayer from its current superlayer.
-			[playerLayer removeFromSuperlayer];
-
-			// Find SAViewController's view's layer.
-			CALayer *saLayer;
-			for (UIView *view in self.subviews) {
-				if ([view.nextResponder isKindOfClass: [%c(SAViewController) class]]) {
-					saLayer = view.layer;
-					break;
-				}
-			}
-			
-			// Re-add playerLayer.
-			if (saLayer != nil)
-				[self.layer insertSublayer: playerLayer below: saLayer];
-			else
-				[self.layer addSublayer: playerLayer];
-			
-			// Adjust playerLayer to fit the wallpaperView.
-			playerLayer.frame = self.bounds;
-		}
-	
-	%end
-
-	#pragma mark - Tweak: Coordination
-
-	%hook SpringBoard
-
-		// Rather reliable mechanism for tracking IS_IN_APP.
-		- (void) frontDisplayDidChange: (id) newDisplay {
-			%orig;
-			IS_IN_APP = newDisplay != nil;
-		}
-	%end
-
-	// Control for Siri.
-	// This is in place of listening for audio session interruption notifications, which are not sent properly.
-	%hook SBAssistantRootViewController
-		- (void) viewWillDisappear: (BOOL) animated {
-			%orig;
-
-			if (IS_ON_LOCKSCREEN) // Play lockscreen.
-				[FRAME playLockscreen];
-			else if (!IS_IN_APP || !FRAME.pauseInApps) // Play homescreen if we're not in app OR FRAME doesn't pause in apps.
-				[FRAME playHomescreen];
-		}
-	%end
-
-	// Control for home.
-	// Fastest route yet found for all users.
-	%hook SBLayoutStateTransitionContext
-		- (id) initWithWorkspaceTransaction: (id) arg1 {
-			SBLayoutStateTransitionContext *s = %orig;
-			SBLayoutState *from = s.fromLayoutState;
-			SBLayoutState *to = s.toLayoutState;
-			if (from.elements != nil && to.elements == nil) {
-				IS_IN_APP = false;
-			}
-			return s;
-		}
-	%end
-
-	// Control for lockscreen & coversheet.
-	// Resume FRAME whenever coversheet will be shown.
-	%hook CSCoverSheetViewController
-
-		// The cases for play/pause are divided into the will/did appear/disappear methods,
-		// to ensure that the wallpaper will begin playing as early as possible
-		// and stop playing as late as possible.
-
-		- (void) viewWillAppear: (BOOL) animated {
-			%orig;
-			IS_ON_LOCKSCREEN = true;
-		}
-
-		- (void) viewDidAppear: (BOOL) animated {
-			%orig;
-			[FRAME pauseHomescreen];
-		}
-
-		- (void) viewWillDisappear: (BOOL) animated {
-			%orig;
-			if (!FRAME.pauseInApps || !IS_IN_APP) {
-				[FRAME playHomescreen];
-				// Unfade.
-				cancelCountdown();
-				rescheduleCountdown();
-			}
-		}
-
-		- (void) viewDidDisappear: (BOOL) animated {
-			%orig;
-			IS_ON_LOCKSCREEN = false;
-			// Additonal check to prevent situations where a shared FRAME is set
-			// and when the user dismisses the cover sheet it doesn't stop playing.
-			if (IS_IN_APP && FRAME.pauseInApps)
-				[FRAME pauseSharedPlayer];
-		}
-
-	%end
-
-	%hook SBHomeScreenViewController
-
-	- (void) viewDidAppear: (bool) animated {
-			%orig;
-			homeScreenVC = self;
-		}
-
-		// Begin timer.
-		- (void) viewWillAppear: (bool) animated {
-			%orig;
-			// Unfade.
-			cancelCountdown();
-			rescheduleCountdown();
-		}
-
-		// Remove timer.
-		- (void) viewDidDisappear: (bool) animated {
-			%orig;
-			cancelCountdown();
-		}
-
-	%end
-	
-	#pragma mark - Tweak: Fade Listeners
-	%hook SBIconListView
-	- (void) didMoveToWindow { %orig; [NSNotificationCenter.defaultCenter addObserver: self selector: @selector(fade:) name: @"Fade" object: nil]; }
-	%new
-	- (void) fade: (NSNotification *) notification { [UIView animateWithDuration: 0.3 animations: ^() { self.alpha = [notification.object boolValue] ? FRAME.fadeAlpha : 1.0; }]; }
-	%end
-	%hook SBIconListPageControl
-	- (void) didMoveToWindow { %orig; [NSNotificationCenter.defaultCenter addObserver: self selector: @selector(fade:) name: @"Fade" object: nil]; }
-	%new
-	- (void) fade: (NSNotification *) notification { [UIView animateWithDuration: 0.3 animations: ^() { self.alpha = [notification.object boolValue] ? FRAME.fadeAlpha : 1.0; }]; }
-	%end
-	%hook SBDockView
-	- (void) didMoveToWindow { %orig; [NSNotificationCenter.defaultCenter addObserver: self selector: @selector(fade:) name: @"Fade" object: nil]; }
-	%new
-	- (void) fade: (NSNotification *) notification { [UIView animateWithDuration: 0.3 animations: ^() { self.alpha = [notification.object boolValue] ? FRAME.fadeAlpha : 1.0; }]; }
-	%end
-	%hook SBFloatingDockView
-	- (void) didMoveToWindow { %orig; [NSNotificationCenter.defaultCenter addObserver: self selector: @selector(fade:) name: @"Fade" object: nil]; }
-	%new
-	- (void) fade: (NSNotification *) notification { [UIView animateWithDuration: 0.3 animations: ^() { self.alpha = [notification.object boolValue] ? FRAME.fadeAlpha : 1.0; }]; }
-	%end
-
-	#pragma mark - Tweak: More Fade Triggers
-	// Touch-triggered timer delays, intercepted from the horizontal pan gesture recognizer.
-	%hook SBIconScrollView
-
-		- (void) didMoveToWindow {
-			%orig;
-			// Add tap gesture.
-			UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget: self action: @selector(didTap:)];
-			tap.cancelsTouchesInView = false;
-			[self addGestureRecognizer: tap];
-		}
-
-		// Intercept the horizontal swipe gesture recognizer.
-		- (void) addGestureRecognizer: (UIGestureRecognizer *) gestureRecognizer {
-			if ([gestureRecognizer isKindOfClass: [%c(UIPanGestureRecognizer) class]]
-					&& ((SBIconScrollView *) gestureRecognizer.delegate) == self) {
-				// Attach also our action.
-				[gestureRecognizer addTarget: self action: @selector(didPan:)];
-			}
-			%orig;
-		}
-
-		- (void) touchesBegan: (NSSet<UITouch *> *) touches withEvent: (UIEvent *) event {
-			%orig;
-			cancelCountdown();
-		}
-
-		// Handle horizontal-pan-based unFade.
-		%new
-		- (void) didPan: (UIGestureRecognizer *) gestureRecognizer {
-			if (gestureRecognizer.state == UIGestureRecognizerStateBegan) {
-				cancelCountdown();
-			}
-			else if (gestureRecognizer.state == UIGestureRecognizerStateEnded
-							|| gestureRecognizer.state == UIGestureRecognizerStateCancelled) {
-				rescheduleCountdown();
-			}
-		}
-
-		%new
-		- (void) didTap: (UIGestureRecognizer *) gestureRecognizer {
-			if (gestureRecognizer.state == UIGestureRecognizerStateEnded) {
-				// Temporary trigger for play.
-				[FRAME forcePlayHomescreen];
-				cancelCountdown();
-				rescheduleCountdown();
-			}
-		}
-
-	%end
-
-	// Hook status bar with fade.
-	%hook _UIStatusBar
-		- (id) initWithStyle: (long long) arg1 {
-			if ([self respondsToSelector: @selector(setAlpha:)]) {
-				[NSNotificationCenter.defaultCenter addObserver: self selector: @selector(fade:) name: @"Fade" object: nil];
-			}
-			return %orig;
-		}
-
-		%new
-		- (void) fade: (NSNotification *) notification {
-			[UIView animateWithDuration: 0.3 animations: ^() {
-				self.alpha = [notification.object boolValue] ? FRAME.fadeAlpha : 1.0;
-			}];
-		}
-
-	%end
-
-	// Hook this for info on apps/folders opening/closing.
-	%hook SBIconController
-		// iOS 13+
-		-(void) iconManager: (id) arg1 willCloseFolder: (id) arg2 {
-			%orig;
-			rescheduleCountdown();
-		}
-
-		// iOS 12 and below
-		-(void) closeFolderAnimated: (BOOL) arg1 withCompletion: (id) arg2 {
-			%orig;
-			rescheduleCountdown();
-		}
-	%end
+- (void)frontDisplayDidChange:(id)newDisplay {
+    %orig;
+    IS_IN_APP = (newDisplay != nil);
+}
 
 %end
 
-%group FixBlur
+%hook SBAssistantRootViewController
 
-	// Rework the blur effect of folders.
-	// By default iOS seems to render the blurred images "manually" (without using UIVisualEffectView)
-	// and using a snapshot of the wallpaper.
-	// The simplest way to adapt this to our video bg is to replace the stock view that renders the blurred image
-	// with an actual UIVisualEffectView
-
-	%hook SBWallpaperEffectView 
-
-		-(void) didMoveToWindow {
-			%orig;
-
-			// Repairs the reachability blur view when activated from the home screen.
-			if (!IS_IN_APP && [self.window isKindOfClass: [%c(SBReachabilityWindow) class]]) {
-				// Remove the stock blur view.
-				self.subviews.firstObject &&
-					(self.subviews.firstObject.hidden = true);
-				UIView *newBlurView;
-				if (@available(iOS 13.0, *))
-					newBlurView = [[UIVisualEffectView alloc] initWithEffect: [UIBlurEffect effectWithStyle: UIBlurEffectStyleSystemUltraThinMaterial]];
-				else
-					newBlurView = [[UIVisualEffectView alloc] initWithEffect: [UIBlurEffect effectWithStyle: UIBlurEffectStyleRegular]];
-				newBlurView.frame = self.bounds;
-				[self addSubview: newBlurView];
-				return %orig;
-			}
-
-			// Only apply fix for the following cases:
-			// Wallpaper style 29 -> icon component blur
-			// Wallpaper style 12 -> SBDockView's underlying blur (iOS <= 12)
-			if (self.wallpaperStyle != 29 && self.wallpaperStyle != 12)
-				return;
-			// Hide the stock blur effect render.
-			self.blurView &&
-				self.blurView.subviews.firstObject &&
-					(self.blurView.subviews.firstObject.hidden = true);
-
-			UIView *newBlurView;
-			if (@available(iOS 13.0, *))
-				newBlurView = [[UIVisualEffectView alloc] initWithEffect: [UIBlurEffect effectWithStyle: UIBlurEffectStyleSystemUltraThinMaterial]];
-			else
-				newBlurView = [[UIVisualEffectView alloc] initWithEffect: [UIBlurEffect effectWithStyle: UIBlurEffectStyleRegular]];
-			
-			// Add our blur view to self.blurView (system's fake blur).
-			newBlurView.frame = self.blurView.bounds;
-			newBlurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-			[self.blurView addSubview: newBlurView];
-		}
-	%end
-
-%end
-
-%group Empty
-%end
-
-void videoChangedCallback(CFNotificationCenterRef center, void * observer, CFStringRef name, void const * object, CFDictionaryRef userInfo) {
-	[FRAME reloadPlayers];
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    [[DeviceStates shared] syncPlayback];
 }
 
-// Main
+%end
+
+%hook SBLayoutStateTransitionContext
+
+- (id)initWithWorkspaceTransaction:(id)arg1 {
+    SBLayoutStateTransitionContext *s = %orig;
+    if (!s) return nil;
+
+    if ([s respondsToSelector:@selector(fromLayoutState)] && [s respondsToSelector:@selector(toLayoutState)]) {
+        SBLayoutState *from = s.fromLayoutState;
+        SBLayoutState *to = s.toLayoutState;
+        BOOL fromHasElements = (from && [from respondsToSelector:@selector(elements)] && from.elements != nil);
+        BOOL toHasNoElements = (!to || ([to respondsToSelector:@selector(elements)] && to.elements == nil));
+        if (fromHasElements && toHasNoElements) {
+            IS_IN_APP = false;
+        }
+    }
+    return s;
+}
+
+%end
+
+%hook CSCoverSheetViewController
+
+- (void)viewDidLoad {
+    %orig;
+    if (frame_isModernIOS() && self.view) {
+        setupWallpaperPlayer(self.view, true);
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (frame_isModernIOS() && self.view) {
+        adjustWallpaperPlayer(self.view);
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (frame_isModernIOS() && self.view) {
+        setupWallpaperPlayer(self.view, true);
+    }
+    IS_ON_LOCKSCREEN = true;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [FRAME pauseHomescreen];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    if (!IS_ASLEEP && !IS_CC_VISIBLE && (!FRAME.pauseInApps || !IS_IN_APP)) {
+        [FRAME playHomescreen];
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    IS_ON_LOCKSCREEN = false;
+}
+
+%end
+
+%hook CCUIModularControlCenterOverlayViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    IS_CC_VISIBLE = true;
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    IS_CC_VISIBLE = false;
+}
+
+%end
+
+%end
+
+#pragma mark - iOS 15 Native Wallpaper Hooks
+
+%group LegacyWallpaper
+
+%hook SBWallpaperController
+
++ (id)sharedInstance {
+    SBWallpaperController *ctr = %orig;
+    if (!ctr || ![NSThread isMainThread]) return ctr;
+
+    SBFWallpaperView *ls = nil, *hs = nil, *both = nil;
+    id vc = nil;
+    Ivar vcIvar = class_getInstanceVariable(object_getClass((id)ctr), "_wallpaperViewController");
+    if (vcIvar) {
+        vc = object_getIvar(ctr, vcIvar);
+    }
+    id target = vc ?: ctr;
+    if ([target respondsToSelector:@selector(lockscreenWallpaperView)]) {
+        ls = [target performSelector:@selector(lockscreenWallpaperView)];
+    }
+    if ([target respondsToSelector:@selector(homescreenWallpaperView)]) {
+        hs = [target performSelector:@selector(homescreenWallpaperView)];
+    }
+    if ([target respondsToSelector:@selector(sharedWallpaperView)]) {
+        both = [target performSelector:@selector(sharedWallpaperView)];
+    }
+
+    if (ls != nil && hs != nil) {
+        setupWallpaperPlayer(ls, true);
+        setupWallpaperPlayer(hs, false);
+    } else if (both != nil) {
+        setupWallpaperPlayer(both, false);
+    }
+    return ctr;
+}
+
+%end
+
+%hook SBFWallpaperView
+
+- (void)willMoveToWindow:(UIWindow *)window {
+    %orig;
+    Class csWinCls = %c(SBCoverSheetWindow);
+    if (window && csWinCls && [window isKindOfClass:csWinCls]) {
+        setupWallpaperPlayer(self, true);
+    }
+}
+
+- (void)layoutSubviews {
+    %orig;
+    Class csWinCls = %c(SBCoverSheetWindow);
+    if (!self.window || !csWinCls || ![self.window isKindOfClass:csWinCls]) return;
+
+    AVPlayerLayer *playerLayer = objc_getAssociatedObject(self, &kFramePlayerLayerKey);
+    if (!playerLayer) return;
+
+    if (playerLayer.superlayer != self.layer) {
+        [self.layer insertSublayer:playerLayer atIndex:0];
+    }
+    if (!CGRectEqualToRect(playerLayer.frame, self.bounds)) {
+        playerLayer.frame = self.bounds;
+    }
+}
+
+%end
+
+%end
+
+#pragma mark - iOS 16 Safe HomeScreen Fallback Hooks
+
+%group ModernHome16
+
+%hook SBIconController
+
+- (void)viewDidLoad {
+    %orig;
+    if (self.view) {
+        setupWallpaperPlayer(self.view, false);
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (self.view) {
+        adjustWallpaperPlayer(self.view);
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (self.view) {
+        setupWallpaperPlayer(self.view, false);
+    }
+}
+
+%end
+
+%end
+
+#pragma mark - iOS 17+ Safe HomeScreen Fallback Hooks
+
+%group ModernHome17
+
+%hook SBHomeScreenViewController
+
+- (void)viewDidLoad {
+    %orig;
+    if (self.view) {
+        setupWallpaperPlayer(self.view, false);
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (self.view) {
+        adjustWallpaperPlayer(self.view);
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (self.view) {
+        setupWallpaperPlayer(self.view, false);
+    }
+}
+
+%end
+
+%end
+
+static void videoChangedCallback(CFNotificationCenterRef center,
+                                 void *observer,
+                                 CFStringRef name,
+                                 void const *object,
+                                 CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [FRAME reloadPlayers];
+    });
+}
+
 %ctor {
+    %init(Common);
 
-	%init(Empty);
-	%init(Main);
+    NSInteger major = frame_osMajorVersion();
+    if (major <= 15) {
+        %init(LegacyWallpaper);
+    } else if (major == 16) {
+        %init(ModernHome16);
+    } else {
+        %init(ModernHome17);
+    }
 
-	if (false) {
-		%init(FixBlur);
-	}
-
-	// Enable fix blur if requested.
-	// if (FRAME.fixBlur) {
-	// 	%init(FixBlur);
-	// }
-
-	// Force the lazy globals to init.
-	NSLog(@"[Frame]: Globals %@, %@", FRAME, DeviceStates.shared);
-
-	// Listen for video update requests from FrameApp / framecli.
-	CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
-	CFNotificationCenterAddObserver(center, NULL, videoChangedCallback, CFSTR("com.zx02.frame.videoChanged"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+    CFNotificationCenterAddObserver(center,
+                                    NULL,
+                                    videoChangedCallback,
+                                    CFSTR("com.zx02.frame.videoChanged"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
 }

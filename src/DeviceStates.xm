@@ -1,104 +1,90 @@
 #include <notify.h>
 #import "DeviceStates.h"
 #import "Frame.h"
-
-void cancelCountdown();
-void rescheduleCountdown();
+#import "Utils.h"
 
 @implementation DeviceStates
 
-  + (DeviceStates *) shared {
-    static DeviceStates *instance;
-    if (!instance) {
-      instance = [DeviceStates alloc];
-      instance = [instance init];
-    }
++ (DeviceStates *)shared {
+    static DeviceStates *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[DeviceStates alloc] init];
+    });
     return instance;
-  }
+}
 
-  - (id) init {
+- (instancetype)init {
     self = [super init];
+    if (!self) return nil;
+
     _asleep = false;
     _inApp = false;
     _onLockscreen = true;
-    // Listen for sleep / wake changes.
-    static uint64_t state;
-    static int notifyToken;
+    _controlCenterVisible = false;
+
+    static int notifyToken = 0;
+    __weak typeof(self) weakSelf = self;
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen",
-                              &notifyToken,
-                              dispatch_get_main_queue(), ^(int t) {
-                                notify_get_state(notifyToken, &state);
-                               IS_ASLEEP = state != 0;
-                              });
+                             &notifyToken,
+                             dispatch_get_main_queue(),
+                             ^(int token) {
+                                 uint64_t state = 0;
+                                 notify_get_state(token, &state);
+                                 weakSelf.asleep = (state != 0);
+                             });
     return self;
-  }
+}
 
-  - (void) setAsleep: (bool) flag {
-    if (flag == _asleep)
-      return;
-    _asleep = flag;
+- (void)syncPlayback {
+    frame_run_on_main(^{
+        Frame *frame = FRAME;
+        if (!frame.enabled || self->_asleep || self->_controlCenterVisible) {
+            [frame pause];
+            return;
+        }
+        if (self->_onLockscreen) {
+            [frame pauseHomescreen];
+            [frame playLockscreen];
+        } else if (!self->_inApp || !frame.pauseInApps) {
+            [frame pauseLockscreen];
+            [frame playHomescreen];
+        } else {
+            [frame pause];
+        }
+    });
+}
 
-    // Action for going asleep.
-    if (_asleep) {
-      [FRAME pause];
-    }
-    // Going for exiting sleep.
-    else {
-      [FRAME playLockscreen];
-    }
-  }
+- (void)setAsleep:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_asleep) return;
+        self->_asleep = flag;
+        [self syncPlayback];
+    });
+}
 
-  - (void) setInApp: (bool) flag {
-    if (flag == _inApp)
-      return;
-    _inApp = flag;
+- (void)setInApp:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_inApp) return;
+        self->_inApp = flag;
+        [self syncPlayback];
+    });
+}
 
-    // Action for entering app.
-    if (_inApp) {
-      if ([FRAME pauseInApps]) {
-        // Don't pause standalone lockscreen player.
-        // As this may be executed with a delay, when the user has opened the lock screen.
-        [FRAME pauseHomescreen];
-        [FRAME pauseSharedPlayer];
-      }
-      // Check if we're on lockscreen.
-      if (!_onLockscreen) {
-        // Thankfully we're still in the app.
-        cancelCountdown();
-      }
-    }
-    // Action for leaving app / entering homescreen.
-    else {
-      // Only reschedule count down if we're not in a folder.
-      SBIconController *ctr = [%c(SBIconController) sharedInstanceIfExists];
-      if (!ctr || ![ctr respondsToSelector:@selector(_openFolderController)] || ctr._openFolderController == nil) {
-        rescheduleCountdown();
-      }
-      // Play homescreen.
-      [FRAME playHomescreen];
-    }
-  }
+- (void)setOnLockscreen:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_onLockscreen) return;
+        self->_onLockscreen = flag;
+        [self syncPlayback];
+    });
+}
 
-  // Note: Here we'll only control events which need to happen at the exact moment this value is updated.
-  // The rest will be done in the hook itself.
-  // This allows fine-tuning of the behaviour.
-  - (void) setOnLockscreen: (bool) flag {
-    if (flag == _onLockscreen)
-      return;
-    _onLockscreen = flag;
-
-    // Action for entering lockscreen.
-    if (_onLockscreen) {
-      cancelCountdown();
-      [FRAME playLockscreen];
-    }
-    // Action for leaving lockscreen.
-    else {
-      [FRAME pauseLockscreen];
-      if (!IS_IN_APP) {
-        rescheduleCountdown();
-      }
-    }
-  }
+- (void)setControlCenterVisible:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_controlCenterVisible) return;
+        self->_controlCenterVisible = flag;
+        [self syncPlayback];
+    });
+}
 
 @end

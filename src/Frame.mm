@@ -6,308 +6,290 @@
 #import "Utils.h"
 #import "AVPlayerLayer+Listen.h"
 
-void cancelCountdown(); // cancel home screen fade countdown (see Tweak.xm)
-#define KVC_OBSERVE(keyPath) [bundleDefaults addObserver: self forKeyPath: keyPath options: NSKeyValueObservingOptionNew context: nil]
-#define POST_PLAYER_CHANGED(dict) [NSNotificationCenter.defaultCenter postNotificationName: @"PlayerChanged" object: nil userInfo: dict]
+#define KVC_OBSERVE(keyPath) [bundleDefaults addObserver:self forKeyPath:keyPath options:NSKeyValueObservingOptionNew context:nil]
+#define POST_PLAYER_CHANGED(dict) [NSNotificationCenter.defaultCenter postNotificationName:@"PlayerChanged" object:nil userInfo:dict]
+
+static char kFrameLooperAssocKey;
+
+static BOOL frame_isValidVideoFile(NSString *path) {
+    if (![path isKindOfClass:[NSString class]] || path.length == 0) {
+        return NO;
+    }
+    BOOL isDir = NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path isDirectory:&isDir] || isDir) {
+        return NO;
+    }
+    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+    return [attrs fileSize] > 0;
+}
+
+static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
+    if (!playerPtr || !*playerPtr) return;
+    AVQueuePlayer *player = *playerPtr;
+    AVPlayerLooper *looper = objc_getAssociatedObject(player, &kFrameLooperAssocKey);
+    if (looper) {
+        [looper disableLooping];
+        objc_setAssociatedObject(player, &kFrameLooperAssocKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [player pause];
+    [player removeAllItems];
+    *playerPtr = nil;
+}
 
 @implementation Frame
 
-    // Shared singleton.
-    + (Frame *) shared {
-        static Frame *shared = nil;
-        static dispatch_once_t onceToken;
-        dispatch_once_on_main_thread(&onceToken, ^{
-            shared = [Frame alloc];
-            shared = [shared init];
++ (Frame *)shared {
+    static Frame *shared = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once_on_main_thread(&onceToken, ^{
+        shared = [[Frame alloc] init];
+    });
+    return shared;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+
+    bundleDefaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.Zerui.framepreferences"];
+    [bundleDefaults registerDefaults:@{
+        @"isEnabled": @YES,
+        @"disableOnLPM": @YES,
+        @"lockscreen/isMuted": @YES,
+        @"homescreen/isMuted": @YES,
+        @"both/isMuted": @YES,
+        @"pauseInApps": @YES
+    }];
+
+    disableOnLPM = [bundleDefaults boolForKey:@"disableOnLPM"];
+    _pauseInApps = [bundleDefaults boolForKey:@"pauseInApps"];
+
+    KVC_OBSERVE(@"isEnabled");
+    KVC_OBSERVE(@"disableOnLPM");
+    KVC_OBSERVE(@"pauseInApps");
+
+    _enabled = [self isTweakEnabled];
+
+    __weak typeof(self) weakSelf = self;
+    [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *notification) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->disableOnLPM) return;
+        strongSelf.enabled = [strongSelf isTweakEnabled];
+    }];
+
+    // 异步延后首帧播放器加载，避免在视图初始化阶段阻塞 SpringBoard 主线程。
+    if (_enabled) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf && strongSelf.enabled) {
+                [strongSelf reloadPlayers];
+            }
         });
-        return shared;
     }
 
-    // Init.
-    - (instancetype) init {
-        self = [super init];
+    return self;
+}
 
-        NSLog(@"[Frame] Hello from Frame! Begin initialization...");
-
-        // get user defaults & set default values
-        bundleDefaults = [[NSUserDefaults alloc] initWithSuiteName: @"com.Zerui.framepreferences"];
-        [bundleDefaults registerDefaults: @{
-                                            @"isEnabled" : @true,
-                                            @"disableOnLPM" : @true,
-                                            @"lockscreen/isMuted" : @true,
-                                            @"homescreen/isMuted" : @true,
-                                            @"pauseInApps" : @true,
-                                            @"syncRingerVolume" : @false,
-                                            @"fadeEnabled" : @false,
-                                            @"fadeAlpha" : @0.05,
-                                            @"fadeInactivity" : @4.0,
-                                            @"fixBlur" : @false
-                                            }];
-
-        NSLog(@"[Frame] Frame enabled: %@", [bundleDefaults objectForKey: @"isEnabled"]);
-
-        // set allow mixing
-        audioSession = [AVAudioSession sharedInstance];
-        [audioSession setCategory: AVAudioSessionCategoryPlayback withOptions: AVAudioSessionCategoryOptionMixWithOthers error: nil];
-        [audioSession addObserver: self forKeyPath: @"outputVolume" options: NSKeyValueObservingOptionNew context: nil];
-
-        disableOnLPM = [bundleDefaults boolForKey: @"disableOnLPM"];
-        self.pauseInApps = [bundleDefaults boolForKey: @"pauseInApps"];
-        syncRingerVolume = [bundleDefaults boolForKey: @"syncRingerVolume"];
-        self.fadeEnabled = [bundleDefaults boolForKey: @"fadeEnabled"];
-        self.fadeAlpha = [bundleDefaults floatForKey: @"fadeAlpha"];
-        self.fadeInactivity = [bundleDefaults floatForKey: @"fadeInactivity"];
-        self.fixBlur = [bundleDefaults boolForKey: @"fixBlur"];
-
-        mutedBoth = [bundleDefaults boolForKey: @"both/isMuted"];
-        mutedLockscreen = [bundleDefaults boolForKey: @"lockscreen/isMuted"];
-        mutedHomescreen = [bundleDefaults boolForKey: @"homescreen/isMuted"];
-
-        // begin observing settings changes
-        KVC_OBSERVE(@"isEnabled");
-        KVC_OBSERVE(@"disableOnLPM");
-        KVC_OBSERVE(@"pauseInApps");
-        KVC_OBSERVE(@"syncRingerVolume");
-        KVC_OBSERVE(@"fadeEnabled");
-        KVC_OBSERVE(@"fadeAlpha");
-        KVC_OBSERVE(@"fadeInactivity");
-
-        KVC_OBSERVE(@"both/isMuted");
-        KVC_OBSERVE(@"lockscreen/isMuted");
-        KVC_OBSERVE(@"homescreen/isMuted");
-
-        // Set enabled after initializing all other properties.
-        self.enabled = self.isTweakEnabled;
-
-        // listen for LPM notifications
-        [NSNotificationCenter.defaultCenter addObserverForName: NSProcessInfoPowerStateDidChangeNotification object: nil
-            queue: NSOperationQueue.mainQueue usingBlock: ^(NSNotification *notification) {
-            if (!disableOnLPM)
-                return;
-
-            // update "enabled" based on lpm status
-            self.enabled = self.isTweakEnabled;
-        }];
-
-        NSLog(@"[Frame] Main Module Initialized!");
-    
-        return self;
+- (bool)isTweakEnabled {
+    bool enabled = [bundleDefaults boolForKey:@"isEnabled"];
+    if (disableOnLPM) {
+        enabled = enabled && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
     }
+    return enabled;
+}
 
-    // Helper function to check if tweak should be active based on isEnabled and disableOnLPM.
-    - (bool) isTweakEnabled {
-        bool enabled = [bundleDefaults boolForKey: @"isEnabled"];
-        if ([bundleDefaults boolForKey: @"disableOnLPM"]) {
-            enabled = enabled && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
-        }
-        return enabled;
+- (AVQueuePlayer *)createLoopedPlayerWithPath:(NSString *)videoPath {
+    if (!frame_isValidVideoFile(videoPath)) {
+        return nil;
     }
+    NSURL *videoURL = [NSURL fileURLWithPath:videoPath];
+    if (!videoURL) return nil;
 
-    // Helper method that creates a looper-managed AVPlayer and returns the player.
-    - (AVQueuePlayer *) createLoopedPlayerWithPath: (NSString *) videoPath {
-        NSURL *videoURL = [NSURL fileURLWithPath: videoPath];
-        // Init player, playerItem and looper.
-        AVQueuePlayer *player = [AVQueuePlayer alloc];
-        player = [player init];
-        AVPlayerItem *item = [AVPlayerItem playerItemWithURL: videoURL];
-        AVPlayerLooper *looper = [AVPlayerLooper playerLooperWithPlayer: player templateItem: item];
-        // Prevent airplay.
-        player.allowsExternalPlayback = false;
-        // Allow sleep.
-        player.preventsDisplaySleepDuringVideoPlayback = false;
-        // Have the player retain the looper.
-        objc_setAssociatedObject(player, _cmd, looper, OBJC_ASSOCIATION_RETAIN);
-        return player;
+    AVQueuePlayer *player = [[AVQueuePlayer alloc] init];
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:videoURL];
+    if (!player || !item) return nil;
+
+    // 强制静音与禁用外接投屏，彻底避免与系统音频会话、电话和媒体应用冲突。
+    player.muted = YES;
+    player.volume = 0.0f;
+    player.allowsExternalPlayback = NO;
+    player.preventsDisplaySleepDuringVideoPlayback = NO;
+
+    AVPlayerLooper *looper = [AVPlayerLooper playerLooperWithPlayer:player templateItem:item];
+    if (looper) {
+        objc_setAssociatedObject(player, &kFrameLooperAssocKey, looper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    return player;
+}
 
-    // Recreate the players from preferences.
-    // Does nothing if "enabled" is false.
-    - (void) reloadPlayers {
-        if (!self.enabled)
+- (void)reloadPlayers {
+    frame_run_on_main(^{
+        if (!self.enabled) {
+            [self destroyPlayers];
             return;
-            
-        // Destroy all players.
+        }
+
         [self destroyPlayers];
 
-        // Recreate players from preferences.
-        NSFileManager *fm = [NSFileManager defaultManager];
-        NSString *sharedVideoPath = [bundleDefaults stringForKey: @"both/videoPath"];
-        if (sharedVideoPath.length > 0 && [fm fileExistsAtPath: sharedVideoPath]) {
-            sharedPlayer = [self createLoopedPlayerWithPath: sharedVideoPath];
-            POST_PLAYER_CHANGED((@{ @"screen" : kBothscreens, @"player" : sharedPlayer }));
-        }
-        else {
-            NSString *lockscreenVideoPath = [bundleDefaults stringForKey: @"lockscreen/videoPath"];
-            if (lockscreenVideoPath.length > 0 && [fm fileExistsAtPath: lockscreenVideoPath]) {
-                lockscreenPlayer = [self createLoopedPlayerWithPath: lockscreenVideoPath];
-                lockscreenPlayer.muted = mutedLockscreen;
-                POST_PLAYER_CHANGED((@{ @"screen" : kLockscreen, @"player" : lockscreenPlayer }));
+        NSString *sharedVideoPath = [self->bundleDefaults stringForKey:@"both/videoPath"];
+        if (frame_isValidVideoFile(sharedVideoPath)) {
+            self->sharedPlayer = [self createLoopedPlayerWithPath:sharedVideoPath];
+            if (self->sharedPlayer) {
+                POST_PLAYER_CHANGED((@{ @"screen": kBothscreens, @"player": self->sharedPlayer }));
+            }
+        } else {
+            NSString *lockscreenVideoPath = [self->bundleDefaults stringForKey:@"lockscreen/videoPath"];
+            if (frame_isValidVideoFile(lockscreenVideoPath)) {
+                self->lockscreenPlayer = [self createLoopedPlayerWithPath:lockscreenVideoPath];
+                if (self->lockscreenPlayer) {
+                    POST_PLAYER_CHANGED((@{ @"screen": kLockscreen, @"player": self->lockscreenPlayer }));
+                }
             }
 
-            NSString *homescreenVideoPath = [bundleDefaults stringForKey: @"homescreen/videoPath"];
-            if (homescreenVideoPath.length > 0 && [fm fileExistsAtPath: homescreenVideoPath]) {
-                homescreenPlayer = [self createLoopedPlayerWithPath: homescreenVideoPath];
-                homescreenPlayer.muted = mutedHomescreen;
-                POST_PLAYER_CHANGED((@{ @"screen" : kHomescreen, @"player" : homescreenPlayer }));
+            NSString *homescreenVideoPath = [self->bundleDefaults stringForKey:@"homescreen/videoPath"];
+            if (frame_isValidVideoFile(homescreenVideoPath)) {
+                self->homescreenPlayer = [self createLoopedPlayerWithPath:homescreenVideoPath];
+                if (self->homescreenPlayer) {
+                    POST_PLAYER_CHANGED((@{ @"screen": kHomescreen, @"player": self->homescreenPlayer }));
+                }
             }
         }
 
-        // Play if possible.
-        if (IS_ON_LOCKSCREEN) {
-            [self playLockscreen];
+        [[DeviceStates shared] syncPlayback];
+    });
+}
+
+- (void)destroyPlayers {
+    frame_run_on_main(^{
+        frame_releaseLoopedPlayer(&self->sharedPlayer);
+        frame_releaseLoopedPlayer(&self->lockscreenPlayer);
+        frame_releaseLoopedPlayer(&self->homescreenPlayer);
+        POST_PLAYER_CHANGED((@{ @"screen": kBothscreens }));
+    });
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+    id newVal = change[NSKeyValueChangeNewKey];
+    if (!newVal || newVal == [NSNull null] || ![newVal respondsToSelector:@selector(boolValue)]) {
+        return;
+    }
+    bool boolVal = [newVal boolValue];
+
+    frame_run_on_main(^{
+        if ([keyPath isEqualToString:@"isEnabled"]) {
+            self.enabled = [self isTweakEnabled];
+        } else if ([keyPath isEqualToString:@"disableOnLPM"]) {
+            self->disableOnLPM = boolVal;
+            self.enabled = [self isTweakEnabled];
+        } else if ([keyPath isEqualToString:@"pauseInApps"]) {
+            self.pauseInApps = boolVal;
         }
-        else if (!IS_IN_APP || !self.pauseInApps) {
-            [self playHomescreen];
-        }
-    }
+    });
+}
 
-    // Destruct all players and clear playerLayers.
-    - (void) destroyPlayers {
-        sharedPlayer = nil;
-        lockscreenPlayer = nil;
-        homescreenPlayer = nil;
+- (void)setPauseInApps:(bool)flag {
+    frame_run_on_main(^{
+        self->_pauseInApps = flag;
+        [[DeviceStates shared] syncPlayback];
+    });
+}
 
-        POST_PLAYER_CHANGED((@{ @"screen" : kBothscreens }));
-    }
-
-    #define IF_KEYPATH(str, expr) if ([keyPath isEqualToString: str]) { expr }
-    #define ELIF_KEYPATH(str, expr) else if ([keyPath isEqualToString: str]) { expr }
-    // Bundle defaults KVO.
-    - (void) observeValueForKeyPath: (NSString *)keyPath ofObject: (id)object change: (NSDictionary *)change context: (void *)context {
-        // Save boilerplate code below.
-        bool changeInBool = [[change valueForKey: NSKeyValueChangeNewKey] boolValue];
-
-        IF_KEYPATH(@"isEnabled", self.enabled = self.isTweakEnabled; self.enabled = self.isTweakEnabled;)
-
-        ELIF_KEYPATH(@"disableOnLPM", disableOnLPM = changeInBool;)
-
-        ELIF_KEYPATH(@"lockscreen/isMuted", mutedLockscreen = lockscreenPlayer.muted = changeInBool;)
-
-        ELIF_KEYPATH(@"homescreen/isMuted", mutedHomescreen = homescreenPlayer.muted = changeInBool;)
-
-        ELIF_KEYPATH(@"both/isMuted", mutedBoth = sharedPlayer.muted = changeInBool;)
-
-        ELIF_KEYPATH(@"pauseInApps", self.pauseInApps = changeInBool;)
-
-        ELIF_KEYPATH(@"syncRingerVolume", 
-            syncRingerVolume = changeInBool;
-            if (syncRingerVolume && self.isTweakEnabled) {
-                setRingerVolume(audioSession.outputVolume);
-            }
-        )
-
-        ELIF_KEYPATH(@"outputVolume", 
-            if (syncRingerVolume && self.isTweakEnabled) {
-                float newVolume = [[change valueForKey: NSKeyValueChangeNewKey] floatValue];
-                setRingerVolume(newVolume);
-            }
-        )
-
-        ELIF_KEYPATH(@"fadeEnabled", self.fadeEnabled = changeInBool;)
-
-        ELIF_KEYPATH(@"fadeAlpha", self.fadeAlpha = [[change valueForKey: NSKeyValueChangeNewKey] floatValue];)
-
-        ELIF_KEYPATH(@"fadeInactivity", self.fadeInactivity = [[change valueForKey: NSKeyValueChangeNewKey] floatValue];)
-    }
-
-    // Setter for pauseInApps.
-    - (void) setPauseInApps: (bool) flag {
-        _pauseInApps = flag;
-
-        // Update players' states accordingly.
-        if (flag && IS_IN_APP)
-            [self pause];
-        else if (!flag && IS_IN_APP)
-            [self playHomescreen];
-    }
-
-    // Setter for enabled.
-    - (void) setEnabled: (bool) flag {
-        if (flag == _enabled)
-            return;
-
-        _enabled = flag;
-        if (_enabled)
+- (void)setEnabled:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_enabled) return;
+        self->_enabled = flag;
+        if (self->_enabled) {
             [self reloadPlayers];
-        else {
+        } else {
             [self destroyPlayers];
-            cancelCountdown();
+        }
+    });
+}
+
+- (AVPlayerLayer *)addInView:(UIView *)superview isLockscreen:(bool)isLockscreen {
+    if (!superview) return nil;
+
+    AVPlayer *player = sharedPlayer != nil ? sharedPlayer : (isLockscreen ? lockscreenPlayer : homescreenPlayer);
+    AVPlayerLayer *playerLayer = [AVPlayerLayer playerLayerWithPlayer:player];
+    playerLayer.screen = isLockscreen ? kLockscreen : kHomescreen;
+    playerLayer.hidden = (player == nil);
+    playerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+
+    // 仅在 iOS 15 及以下的原生 SBFWallpaperView 上隐藏原始静态壁纸 contentView，
+    // 绝不隐藏 iOS 16+ 控制器视图（如 SBIconController/CSCoverSheetViewController）。
+    Class wpCls = objc_getClass("SBFWallpaperView");
+    if (wpCls && [superview isKindOfClass:wpCls] && [superview respondsToSelector:@selector(contentView)]) {
+        UIView *origWP = [(SBFWallpaperView *)superview contentView];
+        if (origWP) {
+            [playerLayer frame_setOriginalWallpaperView:origWP];
+            origWP.hidden = (player != nil);
         }
     }
 
-    // MARK: Public API
+    [playerLayer listenForPlayerChangedNotification];
+    playerLayer.frame = superview.bounds;
+    [superview.layer insertSublayer:playerLayer atIndex:0];
 
-    // Add a playerLayer in the specified view's layer. Requires caller to specify whether the superview belongs to lockscreen.
-    - (AVPlayerLayer *) addInView: (SBFWallpaperView *) superview isLockscreen: (bool) isLockscreen {
-        
-        // Determine which player to add.
-        // Always choose sharedPlayer if available, otherwise get the appropriate player.
-        AVPlayer *player = sharedPlayer != nil ? sharedPlayer : (isLockscreen ? lockscreenPlayer : homescreenPlayer);
-        
-        // Setups...
-        AVPlayerLayer *playerLayer = [AVPlayerLayer playerLayerWithPlayer: player];
-        playerLayer.screen = isLockscreen ? kLockscreen : kHomescreen;
-        [playerLayer setValue: superview.contentView forKey: @"originalWPView"];
-        playerLayer.hidden = player == nil;
-        superview.contentView.hidden = player != nil;
-        [playerLayer listenForPlayerChangedNotification];
-        playerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-        [superview.layer insertSublayer: playerLayer atIndex: 0];
-        playerLayer.frame = superview.bounds;
+    return playerLayer;
+}
 
-        return playerLayer;
-    }
-    
-    - (void) playLockscreen {
-        // Update muted property if sharedPlayer is being used.
-        if (sharedPlayer != nil) {
-            sharedPlayer.muted = mutedBoth;
-            [sharedPlayer play];
+- (void)playLockscreen {
+    frame_run_on_main(^{
+        if (!self.enabled || IS_ASLEEP || IS_CC_VISIBLE) return;
+        if (self->sharedPlayer) {
+            self->sharedPlayer.muted = YES;
+            [self->sharedPlayer play];
+        } else if (self->lockscreenPlayer) {
+            self->lockscreenPlayer.muted = YES;
+            [self->lockscreenPlayer play];
         }
-        else
-            [lockscreenPlayer play];
-    }
+    });
+}
 
-    - (void) playHomescreen {
-        if (sharedPlayer != nil){
-            sharedPlayer.muted = mutedBoth;
-            [sharedPlayer play];
+- (void)playHomescreen {
+    frame_run_on_main(^{
+        if (!self.enabled || IS_ASLEEP || IS_CC_VISIBLE) return;
+        if (self->sharedPlayer) {
+            self->sharedPlayer.muted = YES;
+            [self->sharedPlayer play];
+        } else if (self->homescreenPlayer) {
+            self->homescreenPlayer.muted = YES;
+            [self->homescreenPlayer play];
         }
-        else
-            [homescreenPlayer play];
-    }
+    });
+}
 
-    - (void) forcePlayHomescreen {
-        if (sharedPlayer != nil){
-            sharedPlayer.muted = mutedHomescreen;
-            [sharedPlayer play];
-        }
-        else
-            [homescreenPlayer play];
-    }
+- (void)pauseLockscreen {
+    frame_run_on_main(^{
+        [self->lockscreenPlayer pause];
+    });
+}
 
-    // Pause.
-    - (void) pauseLockscreen {
-        [lockscreenPlayer pause];
-    }
+- (void)pauseHomescreen {
+    frame_run_on_main(^{
+        [self->homescreenPlayer pause];
+    });
+}
 
-    - (void) pauseHomescreen {
-        [homescreenPlayer pause];
-    }
+- (void)pauseSharedPlayer {
+    frame_run_on_main(^{
+        [self->sharedPlayer pause];
+    });
+}
 
-    - (void) pauseSharedPlayer {
-        [sharedPlayer pause];
-    }
+- (void)pause {
+    frame_run_on_main(^{
+        [self->sharedPlayer pause];
+        [self->lockscreenPlayer pause];
+        [self->homescreenPlayer pause];
+    });
+}
 
-    // Pause all players.
-    - (void) pause {
-        [sharedPlayer pause];
-        [lockscreenPlayer pause];
-        [homescreenPlayer pause];
-    }
-
-    // Bool indicating whether the current configuration will require separate system wallpapers to be set.
-    - (bool) requiresDifferentSystemWallpapers {
-        return lockscreenPlayer != nil || homescreenPlayer != nil;
-    }
 @end
