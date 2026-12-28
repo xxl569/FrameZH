@@ -438,5 +438,5 @@ void videoChangedCallback(CFNotificationCenterRef center, void * observer, CFStr
 
 	// Listen for video update requests from FrameApp / framecli.
 	CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
-	CFNotificationCenterAddObserver(center, nil, videoChangedCallback, CFSTR("com.zx02.frame.videoChanged"), nil, 0);
+	CFNotificationCenterAddObserver(center, NULL, videoChangedCallback, CFSTR("com.zx02.frame.videoChanged"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 }
