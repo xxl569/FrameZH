@@ -71,7 +71,7 @@ void cancelCountdown() {
 			// Obtain wallpaper views safely across iOS 13 - iOS 16+ (including PaperBoardUI).
 			SBFWallpaperView *ls = nil, *hs = nil, *both = nil;
 			id vc = nil;
-			Ivar vcIvar = class_getInstanceVariable([ctr class], "_wallpaperViewController");
+			Ivar vcIvar = class_getInstanceVariable(object_getClass((id)ctr), "_wallpaperViewController");
 			if (vcIvar) {
 				vc = object_getIvar(ctr, vcIvar);
 			}
