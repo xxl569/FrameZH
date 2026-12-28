@@ -71,12 +71,12 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
 
     _enabled = [self isTweakEnabled];
 
-    __weak typeof(self) weakSelf = self;
+    __weak Frame *weakSelf = self;
     [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification
                                                     object:nil
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *notification) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
+        __strong Frame *strongSelf = weakSelf;
         if (!strongSelf || !strongSelf->disableOnLPM) return;
         strongSelf.enabled = [strongSelf isTweakEnabled];
     }];
@@ -84,7 +84,7 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
     // 异步延后首帧播放器加载，避免在视图初始化阶段阻塞 SpringBoard 主线程。
     if (_enabled) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
+            __strong Frame *strongSelf = weakSelf;
             if (strongSelf && strongSelf.enabled) {
                 [strongSelf reloadPlayers];
             }

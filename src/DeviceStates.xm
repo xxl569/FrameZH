@@ -24,7 +24,7 @@
     _controlCenterVisible = false;
 
     static int notifyToken = 0;
-    __weak typeof(self) weakSelf = self;
+    __weak DeviceStates *weakSelf = self;
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen",
                              &notifyToken,
                              dispatch_get_main_queue(),
