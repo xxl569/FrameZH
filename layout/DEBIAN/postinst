@@ -1,0 +1,6 @@
+#!/bin/sh
+if command -v uicache >/dev/null 2>&1; then
+    uicache -a >/dev/null 2>&1 || true
+fi
+echo "Frame (roothide 双架构版) 安装完成：请打开桌面 Frame 应用选择视频，若未出现图标请重启桌面或刷新图标缓存。"
+exit 0
