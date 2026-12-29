@@ -6,18 +6,35 @@ dual_targets = [
     'usr/local/bin/framecli',
 ]
 
-def verify_macho_slice(d: bytes, label: str) -> dict:
+def inspect_chained_ptr_formats(d: bytes, off: int) -> list:
+    fver, starts_off = struct.unpack_from('<II', d, off)
+    seg_cnt = struct.unpack_from('<I', d, off + starts_off)[0]
+    fmts = []
+    for si in range(seg_cnt):
+        s_off = struct.unpack_from('<I', d, off + starts_off + 4 + si * 4)[0]
+        if s_off == 0:
+            continue
+        p = off + starts_off + s_off
+        _, _, ptr_fmt = struct.unpack_from('<IHH', d, p)
+        fmts.append(ptr_fmt)
+    return fmts
+
+def verify_macho_slice(d: bytes, label: str, fat_sub: int) -> dict:
     magic = struct.unpack_from('<I', d, 0)[0]
     assert magic == 0xfeedfacf, f'{label}: expected 64-bit Mach-O, got {hex(magic)}'
     cpu, sub = struct.unpack_from('<II', d, 4)
     assert cpu == 0x0100000c, f'{label}: unexpected cputype {hex(cpu)}'
+    assert sub == fat_sub, f'{label}: fat subtype {hex(fat_sub)} != macho subtype {hex(sub)}'
     pos = 32
     sig = None
+    chained = None
     ncmds = struct.unpack_from('<I', d, 16)[0]
     for _ in range(ncmds):
         cmd, sz = struct.unpack_from('<II', d, pos)
         if cmd == 0x1d:
             sig = struct.unpack_from('<II', d, pos + 8)
+        elif cmd == 0x80000034:
+            chained = struct.unpack_from('<II', d, pos + 8)
         pos += sz
     assert sig, f'{label}: missing LC_CODE_SIGNATURE'
     so, ss = sig
@@ -39,7 +56,22 @@ def verify_macho_slice(d: bytes, label: str) -> dict:
             assert digest == expected, f'{label}: page hash mismatch sub={hex(sub)} page={page}'
         checked += pages
     assert checked > 0, f'{label}: no signed code pages verified'
-    return {'cputype': hex(cpu), 'subtype': hex(sub), 'base_subtype': sub & 0xff, 'verified_page_hashes': checked}
+
+    ptr_fmts = inspect_chained_ptr_formats(d, chained[0]) if chained else []
+    base_sub = sub & 0xff
+    if base_sub == 2:
+        assert sub == 0x80000002, f'{label}: arm64e must use New ABI (0x80000002), got {hex(sub)}'
+        assert chained is not None, f'{label}: arm64e missing LC_DYLD_CHAINED_FIXUPS'
+        assert ptr_fmts and all(f == 12 for f in ptr_fmts), (
+            f'{label}: arm64e must use DYLD_CHAINED_PTR_ARM64E_USERLAND24 (12), got {ptr_fmts}'
+        )
+    return {
+        'cputype': hex(cpu),
+        'subtype': hex(sub),
+        'base_subtype': base_sub,
+        'chained_ptr_formats': ptr_fmts,
+        'verified_page_hashes': checked,
+    }
 
 results = []
 for relative in dual_targets:
@@ -53,9 +85,9 @@ for relative in dual_targets:
     slices = []
     for i in range(nfat):
         fcpu, fsub, off, size, align = struct.unpack_from('>IIIII', b, 8 + i * 20)
-        slices.append(verify_macho_slice(b[off:off + size], f'{relative}[{i}]'))
-    base_subs = {s['base_subtype'] for s in slices}
-    assert base_subs == {0, 2}, f'{relative}: expected arm64 (0) + arm64e (2), got {base_subs}'
+        slices.append(verify_macho_slice(b[off:off + size], f'{relative}[{i}]', fsub))
+    subs = {s['subtype'] for s in slices}
+    assert subs == {'0x0', '0x80000002'}, f'{relative}: expected arm64 (0x0) + arm64e New ABI (0x80000002), got {subs}'
     results.append({'file': relative, 'sha256': hashlib.sha256(b).hexdigest(), 'slices': slices})
 
 # Verify FrameApp companion binary exists and is valid 64-bit arm64 Mach-O

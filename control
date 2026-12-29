@@ -5,7 +5,7 @@ Depends: firmware (>= 15.0), mobilesubstrate
 Conflicts: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Replaces: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Provides: com.zx02.frame.rootless
-Version: 3.0.1+zh.roothide3
+Version: 3.0.1+zh.roothide4
 Description: Frame 3.0 视频动态壁纸 roothide 终极防卡死双架构版（纯静音零音频冲突、延迟启动防黑屏转圈、iOS 15 原生层 + iOS 16 安全直挂层自动分级、移除 _UIStatusBar/Celestial 高危崩溃 Hook 与内存/解码器泄漏，支持 iPhone 8 Plus / SE 3 / 11 等设备）。
 Maintainer: xxl569
 Author: Zerui Chen (ZX02)

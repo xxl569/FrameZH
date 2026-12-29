@@ -10,21 +10,24 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install roothide/theos, iOS Toolchain & SDK
+      - name: Install roothide/theos, SDK & packaging tools (Apple Xcode native arm64e New ABI)
         env:
-          THEOS: /home/runner/theos
+          THEOS: /Users/runner/theos
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 xz-utils dpkg
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          brew install ldid dpkg xz
+          xcodebuild -version
+          xcrun -sdk iphoneos clang --version
           git clone --recursive --depth 1 https://github.com/roothide/theos.git "$THEOS"
-          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
-          curl -sSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$THEOS/toolchain/"
+          mkdir -p "$THEOS/sdks"
           git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git /tmp/ios-sdks
           git -C /tmp/ios-sdks sparse-checkout set iPhoneOS16.5.sdk
           cp -R /tmp/ios-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
@@ -33,9 +36,9 @@ jobs:
         run: |
           chmod 0755 layout/DEBIAN/postinst layout/DEBIAN/postrm
           rm -rf .theos packages
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j3
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide THEOS_PLATFORM_DEB_COMPRESSION_TYPE=xz -j4
 
-      - name: Verify dual-arch binaries and package layout
+      - name: Verify dual-arch New ABI binaries and package layout
         run: |
           rm -rf /tmp/frame-package
           mkdir -p /tmp/frame-package
