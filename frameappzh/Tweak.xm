@@ -18,11 +18,14 @@ static BridgeToObjCFn g_bridge_to_objc = NULL;
 static BridgeFromObjCFn g_bridge_from_objc = NULL;
 static SwiftReleaseFn g_swift_bridge_release = NULL;
 
+extern "C" {
 void *g_orig_swiftui_text_init = NULL;
 void *g_orig_swiftui_toggle_init = NULL;
 
-extern void framezh_hook_text_init(void);
-extern void framezh_hook_toggle_init(void);
+void framezh_hook_text_init(void);
+void framezh_hook_toggle_init(void);
+void framezh_rewrite_swift_string_in_place(void *srcPtr, const void *typeMeta);
+}
 
 static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
     static NSDictionary<NSString *, NSString *> *map = nil;
@@ -290,7 +293,7 @@ static NSString *framezh_translate(NSString *str) {
 
 #pragma mark - 3. SwiftUI Text<StringProtocol> & Toggle<StringProtocol> 原生入口汉化
 
-void framezh_rewrite_swift_string_in_place(void *srcPtr, const void *typeMeta) {
+extern "C" void framezh_rewrite_swift_string_in_place(void *srcPtr, const void *typeMeta) {
     if (!srcPtr || !typeMeta || typeMeta != g_swift_string_metadata) {
         return;
     }
