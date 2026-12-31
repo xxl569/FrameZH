@@ -1,9 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-@interface NSConcreteAttributedString : NSAttributedString
-@end
-
 static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
     static NSDictionary<NSString *, NSString *> *map = nil;
     static dispatch_once_t onceToken;
@@ -121,7 +118,7 @@ static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
 }
 
 static NSString *framezh_translate(NSString *str) {
-    if (!str || str.length == 0) {
+    if (![str isKindOfClass:[NSString class]] || str.length == 0) {
         return str;
     }
 
@@ -190,33 +187,7 @@ static NSString *framezh_translate(NSString *str) {
 
 %end
 
-#pragma mark - 2. SwiftUI Text(String) / CoreText 兜底拦截层
-
-%hook NSAttributedString
-
-- (instancetype)initWithString:(NSString *)str {
-    return %orig(framezh_translate(str));
-}
-
-- (instancetype)initWithString:(NSString *)str attributes:(NSDictionary<NSAttributedStringKey, id> *)attrs {
-    return %orig(framezh_translate(str), attrs);
-}
-
-%end
-
-%hook NSConcreteAttributedString
-
-- (instancetype)initWithString:(NSString *)str {
-    return %orig(framezh_translate(str));
-}
-
-- (instancetype)initWithString:(NSString *)str attributes:(NSDictionary<NSAttributedStringKey, id> *)attrs {
-    return %orig(framezh_translate(str), attrs);
-}
-
-%end
-
-#pragma mark - 3. UIKit 原生控件兜底拦截层
+#pragma mark - 2. UIKit 原生控件安全兜底拦截层（严禁 Hook NSAttributedString 以免破坏 iOS 16 SwiftUI NSRLEArray 长度一致）
 
 %hook UILabel
 
