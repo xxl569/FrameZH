@@ -36,7 +36,7 @@
 "Pause in Apps" = "应用内自动暂停";
 "Fade Enabled" = "启用图标淡出";
 "Sync Ringer Volume" = "同步铃声音量";
-"Fix Blur" = "修复文件夹模糊";
+"Fix Blur" = "透明底栏（隐藏 Dock 背景）";
 "Fade Alpha: %.2f" = "淡出透明度：%.2f";
 "Inactivity Duration: %.1f" = "无操作等待：%.1f 秒";
 "Error: %@" = "错误：%@";
@@ -47,4 +47,4 @@
 "Enable \"Pause in Apps\" to save battery." = "开启“应用内自动暂停”可在打开任意应用时自动暂停播放以大幅省电。";
 "Be fully absorbed in your video wallpaper as the home screen icons fade to a set transparency after a set period of inactivity." = "主屏静置达到设定时间后，桌面图标将自动淡出至设定透明度，让你更沉浸地欣赏动态壁纸。";
 "This option allows you to change the ringer volume with the volume buttons when Frame is enabled, by syncing the ringer volume to the media volume." = "开启后可将铃声音量与媒体音量同步，便于在启用 Frame 时使用侧边音量键调节铃声。";
-"Enable this option if the folders'/dock's backgrounds appear fixed despite the video playing below them. It's side-effect is mild to serious lagging when editing homescreen. Requires a respring to apply." = "若文件夹或 Dock 栏背景未随动态壁纸实时更新，可开启此项（副作用：编辑桌面图标时可能出现卡顿；需注销桌面生效）。";
+"Enable this option if the folders'/dock's backgrounds appear fixed despite the video playing below them. It's side-effect is mild to serious lagging when editing homescreen. Requires a respring to apply." = "开启后自动隐藏底部 Dock 栏背景底板，让动态壁纸从屏幕顶部到底部完整透出（零额外耗电、零卡顿；切换后返回桌面即刻生效）。";

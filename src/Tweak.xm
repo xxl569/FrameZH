@@ -8,6 +8,38 @@
 #import "DeviceStates.h"
 
 static char kFramePlayerLayerKey;
+static char kFrameDockObservedKey;
+
+@interface SBDockView : UIView
+- (UIView *)backgroundView;
+@end
+
+static UIView *frame_dockBackgroundView(id dockView) {
+    if (!dockView) return nil;
+    Ivar iv = class_getInstanceVariable(object_getClass(dockView), "_backgroundView");
+    if (iv) {
+        id v = object_getIvar(dockView, iv);
+        if ([v isKindOfClass:[UIView class]]) {
+            return (UIView *)v;
+        }
+    }
+    if ([dockView respondsToSelector:@selector(backgroundView)]) {
+        id v = [dockView performSelector:@selector(backgroundView)];
+        if ([v isKindOfClass:[UIView class]]) {
+            return (UIView *)v;
+        }
+    }
+    return nil;
+}
+
+static void frame_applyDockTransparency(id dockView) {
+    if (!dockView || ![NSThread isMainThread]) return;
+    UIView *bg = frame_dockBackgroundView(dockView);
+    if (!bg) return;
+    bool hide = [FRAME shouldHideDockBackground];
+    bg.hidden = hide;
+    bg.alpha = hide ? 0.0 : 1.0;
+}
 
 static inline NSInteger frame_osMajorVersion(void) {
     static NSInteger major = 0;
@@ -158,6 +190,48 @@ static void adjustWallpaperPlayer(UIView *containerView) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     IS_CC_VISIBLE = false;
+}
+
+%end
+
+%hook SBDockView
+
+%new
+- (void)frame_syncDockBackground {
+    frame_run_on_main(^{
+        frame_applyDockTransparency(self);
+    });
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    if (!objc_getAssociatedObject(self, &kFrameDockObservedKey)) {
+        objc_setAssociatedObject(self, &kFrameDockObservedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(frame_syncDockBackground)
+                                                   name:@"FrameDockTransparencyChanged"
+                                                 object:nil];
+    }
+    frame_applyDockTransparency(self);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    frame_applyDockTransparency(self);
+}
+
+- (void)setBackgroundAlpha:(double)alpha {
+    if ([FRAME shouldHideDockBackground]) {
+        %orig(0.0);
+        frame_applyDockTransparency(self);
+        return;
+    }
+    %orig(alpha);
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:@"FrameDockTransparencyChanged" object:nil];
+    %orig;
 }
 
 %end

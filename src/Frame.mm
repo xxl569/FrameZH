@@ -59,17 +59,21 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
         @"lockscreen/isMuted": @YES,
         @"homescreen/isMuted": @YES,
         @"both/isMuted": @YES,
-        @"pauseInApps": @YES
+        @"pauseInApps": @YES,
+        @"fixBlur": @NO
     }];
 
     disableOnLPM = [bundleDefaults boolForKey:@"disableOnLPM"];
     _pauseInApps = [bundleDefaults boolForKey:@"pauseInApps"];
+    _fixBlur = [bundleDefaults boolForKey:@"fixBlur"];
 
     KVC_OBSERVE(@"isEnabled");
     KVC_OBSERVE(@"disableOnLPM");
     KVC_OBSERVE(@"pauseInApps");
+    KVC_OBSERVE(@"fixBlur");
 
     _enabled = [self isTweakEnabled];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"FrameDockTransparencyChanged" object:nil];
 
     __weak Frame *weakSelf = self;
     [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification
@@ -100,6 +104,10 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
         enabled = enabled && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
     }
     return enabled;
+}
+
+- (bool)shouldHideDockBackground {
+    return _enabled && _fixBlur;
 }
 
 - (AVQueuePlayer *)createLoopedPlayerWithPath:(NSString *)videoPath {
@@ -190,7 +198,17 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
             self.enabled = [self isTweakEnabled];
         } else if ([keyPath isEqualToString:@"pauseInApps"]) {
             self.pauseInApps = boolVal;
+        } else if ([keyPath isEqualToString:@"fixBlur"]) {
+            self.fixBlur = boolVal;
         }
+    });
+}
+
+- (void)setFixBlur:(bool)flag {
+    frame_run_on_main(^{
+        if (flag == self->_fixBlur) return;
+        self->_fixBlur = flag;
+        [NSNotificationCenter.defaultCenter postNotificationName:@"FrameDockTransparencyChanged" object:nil];
     });
 }
 
@@ -210,6 +228,7 @@ static void frame_releaseLoopedPlayer(AVQueuePlayer * __strong *playerPtr) {
         } else {
             [self destroyPlayers];
         }
+        [NSNotificationCenter.defaultCenter postNotificationName:@"FrameDockTransparencyChanged" object:nil];
     });
 }
 

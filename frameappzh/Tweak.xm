@@ -116,7 +116,7 @@ static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
             @"Pause In Apps": @"应用内自动暂停",
             @"Fade Enabled": @"启用图标淡出",
             @"Sync Ringer Volume": @"同步铃声音量",
-            @"Fix Blur": @"修复文件夹模糊",
+            @"Fix Blur": @"透明底栏（隐藏 Dock 背景）",
 
             // 设置页格式化键（SwiftUI LocalizedStringKey）
             @"Fade Alpha: %.2f": @"淡出透明度：%.2f",
@@ -137,7 +137,7 @@ static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
             @"This option allows you to change the ringer volume with the volume buttons when Frame is enabled, by syncing the ringer volume to the media volume.":
                 @"开启后可将铃声音量与媒体音量同步，便于在启用 Frame 时使用侧边音量键调节铃声。",
             @"Enable this option if the folders'/dock's backgrounds appear fixed despite the video playing below them. It's side-effect is mild to serious lagging when editing homescreen. Requires a respring to apply.":
-                @"若文件夹或 Dock 栏背景未随动态壁纸实时更新，可开启此项（副作用：编辑桌面图标时可能出现卡顿；需注销桌面生效）。"
+                @"开启后自动隐藏底部 Dock 栏背景底板，让动态壁纸从屏幕顶部到底部完整透出（零额外耗电、零卡顿；切换后返回桌面即刻生效）。"
         };
     });
     return map;

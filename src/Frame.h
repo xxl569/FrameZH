@@ -15,10 +15,12 @@
 
 @property (setter=setPauseInApps:, nonatomic) bool pauseInApps;
 @property (setter=setEnabled:, nonatomic) bool enabled;
+@property (setter=setFixBlur:, nonatomic) bool fixBlur;
 
 + (Frame *)shared;
 - (instancetype)init;
 - (bool)isTweakEnabled;
+- (bool)shouldHideDockBackground;
 - (void)destroyPlayers;
 - (void)reloadPlayers;
 - (AVPlayerLayer *)addInView:(UIView *)superview isLockscreen:(bool)isLockscreen;
