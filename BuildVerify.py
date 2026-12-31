@@ -3,6 +3,7 @@ import pathlib, struct, hashlib, json
 root = pathlib.Path('/tmp/frame-package')
 dual_targets = [
     'Library/MobileSubstrate/DynamicLibraries/frame.dylib',
+    'Library/MobileSubstrate/DynamicLibraries/FrameAppZH.dylib',
     'usr/local/bin/framecli',
 ]
 
@@ -106,5 +107,7 @@ for rel in companion_bins:
     results.append({'file': rel, 'mode': oct(mode & 0o777), 'slice': info})
 
 assert (root / 'Library/MobileSubstrate/DynamicLibraries/frame.plist').is_file()
+assert (root / 'Library/MobileSubstrate/DynamicLibraries/FrameAppZH.plist').is_file()
+assert (root / 'Applications/FrameApp.app/zh-Hans.lproj/Localizable.strings').is_file()
 assert not (root / 'var/jb').exists(), 'unexpected /var/jb prefix inside roothide package'
 print(json.dumps(results, indent=2))

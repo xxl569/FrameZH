@@ -6,3 +6,5 @@ packages/
 !layout/Applications/FrameApp.app/Frameworks/
 !layout/Applications/FrameApp.app/Frameworks/**
 dist/
+tools/
+__pycache__/

@@ -1,12 +1,12 @@
 Package: com.xxl.frame.zh
-Name: Frame 动态壁纸 (roothide 双架构防卡死版)
+Name: Frame 动态壁纸中文版 (roothide 双架构防卡死版)
 Architecture: iphoneos-arm64e
 Depends: firmware (>= 15.0), mobilesubstrate
 Conflicts: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Replaces: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Provides: com.zx02.frame.rootless
-Version: 3.0.1+zh.roothide5
-Description: Frame 3.0 视频动态壁纸 roothide 终极防卡死双架构版（修复 FrameApp 缺失内嵌 XKAPI/Tetra 框架与可执行权限导致的秒闪退、纯静音零音频冲突、延迟启动防黑屏转圈、iOS 15 原生层 + iOS 16 安全直挂层自动分级，支持 iPhone 8 Plus / SE 3 / 11 等设备）。
+Version: 3.0.1+zh.roothide6
+Description: Frame 3.0 视频动态壁纸 roothide 完整中文防卡死双架构版（内置 FrameApp 全界面简体中文汉化、补齐内嵌框架与可执行权限、纯静音零音频冲突、延迟启动防黑屏转圈、iOS 15 原生层 + iOS 16 安全直挂层自动分级，支持 iPhone 8 Plus / SE 3 / 11 等设备）。
 Maintainer: xxl569
 Author: Zerui Chen (ZX02)
 Section: Tweaks

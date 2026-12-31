@@ -16,5 +16,5 @@ frame_CCFLAGS = -std=c++14
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += framecli
+SUBPROJECTS += framecli frameappzh
 include $(THEOS_MAKE_PATH)/aggregate.mk
