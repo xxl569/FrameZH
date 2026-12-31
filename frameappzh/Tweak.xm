@@ -1,5 +1,28 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <dlfcn.h>
+#import <stdint.h>
+#import <substrate.h>
+
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+} FrameSwiftString;
+
+typedef void *(*BridgeToObjCFn)(uint64_t lo, uint64_t hi);
+typedef FrameSwiftString (*BridgeFromObjCFn)(void *ns);
+typedef void (*SwiftReleaseFn)(uint64_t obj);
+
+static const void *g_swift_string_metadata = NULL;
+static BridgeToObjCFn g_bridge_to_objc = NULL;
+static BridgeFromObjCFn g_bridge_from_objc = NULL;
+static SwiftReleaseFn g_swift_bridge_release = NULL;
+
+void *g_orig_swiftui_text_init = NULL;
+void *g_orig_swiftui_toggle_init = NULL;
+
+extern void framezh_hook_text_init(void);
+extern void framezh_hook_toggle_init(void);
 
 static NSDictionary<NSString *, NSString *> *framezh_exactMap(void) {
     static NSDictionary<NSString *, NSString *> *map = nil;
@@ -264,3 +287,53 @@ static NSString *framezh_translate(NSString *str) {
 }
 
 %end
+
+#pragma mark - 3. SwiftUI Text<StringProtocol> & Toggle<StringProtocol> 原生入口汉化
+
+void framezh_rewrite_swift_string_in_place(void *srcPtr, const void *typeMeta) {
+    if (!srcPtr || !typeMeta || typeMeta != g_swift_string_metadata) {
+        return;
+    }
+    if (!g_bridge_to_objc || !g_bridge_from_objc) {
+        return;
+    }
+    @autoreleasepool {
+        FrameSwiftString *slot = (FrameSwiftString *)srcPtr;
+        FrameSwiftString cur = *slot;
+        void *rawNS = g_bridge_to_objc(cur.lo, cur.hi);
+        if (!rawNS) {
+            return;
+        }
+        NSString *ns = (__bridge_transfer NSString *)rawNS;
+        NSString *zh = framezh_translate(ns);
+        if (!zh || zh == ns || [zh isEqualToString:ns]) {
+            return;
+        }
+        FrameSwiftString newStr = g_bridge_from_objc((__bridge void *)zh);
+        *slot = newStr;
+        // 仅当旧串为堆分配的桥接对象（非 small string / immortal string）时释放旧所有权
+        if (g_swift_bridge_release && cur.hi != 0 && (cur.hi & 0x6000000000000000ULL) == 0) {
+            g_swift_bridge_release(cur.hi);
+        }
+    }
+}
+
+%ctor {
+    %init;
+
+    g_swift_string_metadata = dlsym(RTLD_DEFAULT, "$sSSN");
+    g_bridge_to_objc = (BridgeToObjCFn)dlsym(RTLD_DEFAULT, "$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF");
+    g_bridge_from_objc = (BridgeFromObjCFn)dlsym(RTLD_DEFAULT, "$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ");
+    g_swift_bridge_release = (SwiftReleaseFn)dlsym(RTLD_DEFAULT, "swift_bridgeObjectRelease");
+
+    if (g_swift_string_metadata && g_bridge_to_objc && g_bridge_from_objc) {
+        void *textInitSym = dlsym(RTLD_DEFAULT, "$s7SwiftUI4TextVyACxcSyRzlufC");
+        if (textInitSym) {
+            MSHookFunction(textInitSym, (void *)&framezh_hook_text_init, &g_orig_swiftui_text_init);
+        }
+        void *toggleInitSym = dlsym(RTLD_DEFAULT, "$s7SwiftUI6ToggleVA2A4TextVRszrlE_4isOnACyAEGqd___AA7BindingVySbGtcSyRd__lufC");
+        if (toggleInitSym) {
+            MSHookFunction(toggleInitSym, (void *)&framezh_hook_toggle_init, &g_orig_swiftui_toggle_init);
+        }
+    }
+}

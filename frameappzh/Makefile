@@ -7,7 +7,7 @@ DEBUG = 0
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = FrameAppZH
-FrameAppZH_FILES = Tweak.xm
+FrameAppZH_FILES = Tweak.xm SwiftHooks.S
 FrameAppZH_FRAMEWORKS = Foundation UIKit
 FrameAppZH_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-error
 

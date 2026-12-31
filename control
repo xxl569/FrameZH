@@ -5,8 +5,8 @@ Depends: firmware (>= 15.0), mobilesubstrate
 Conflicts: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Replaces: com.zx02.frame.ios13, com.zx02.frame.ios14, com.zx02.frame.rootless
 Provides: com.zx02.frame.rootless
-Version: 3.0.1+zh.roothide7
-Description: Frame 3.0 视频动态壁纸 roothide 完整中文防卡死双架构版（修复 iOS 16 SwiftUI NSConcreteAttributedString 越界闪退与 10 秒看门狗卡死、保留安全 NSBundle/UIKit 双层简体中文汉化、补齐内嵌框架与可执行权限、纯静音零音频冲突，支持 iPhone 8 Plus / SE 3 / 11 等设备）。
+Version: 3.0.1+zh.roothide8
+Description: Frame 3.0 视频动态壁纸 roothide 完整中文防卡死双架构版（新增 SwiftUI Text/Toggle 原生入口尾跳全量汉化，解决 Enabled/Disable On LPM/Pause in Apps/Fade Alpha/Inactivity Duration/Sync Ringer Volume/Fix Blur 残留英文，零 NSRLEArray 崩溃，适配 iPhone 8 Plus iOS 15 与 SE 3 iOS 16）。
 Maintainer: xxl569
 Author: Zerui Chen (ZX02)
 Section: Tweaks
