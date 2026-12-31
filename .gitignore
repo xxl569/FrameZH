@@ -2,5 +2,7 @@
 .theos/
 .vscode/
 packages/
-frameworks/
+/frameworks/
+!layout/Applications/FrameApp.app/Frameworks/
+!layout/Applications/FrameApp.app/Frameworks/**
 dist/

@@ -90,11 +90,21 @@ for relative in dual_targets:
     assert subs == {'0x0', '0x80000002'}, f'{relative}: expected arm64 (0x0) + arm64e New ABI (0x80000002), got {subs}'
     results.append({'file': relative, 'sha256': hashlib.sha256(b).hexdigest(), 'slices': slices})
 
-# Verify FrameApp companion binary exists and is valid 64-bit arm64 Mach-O
-app_bin = root / 'Applications/FrameApp.app/FrameApp'
-assert app_bin.is_file(), 'missing Applications/FrameApp.app/FrameApp'
-app_bytes = app_bin.read_bytes()
-assert struct.unpack_from('<I', app_bytes, 0)[0] == 0xfeedfacf, 'FrameApp not 64-bit Mach-O'
+# Verify FrameApp companion binary and embedded Frameworks exist, are executable, and pass page-hash verification
+companion_bins = [
+    'Applications/FrameApp.app/FrameApp',
+    'Applications/FrameApp.app/Frameworks/Tetra.framework/Tetra',
+    'Applications/FrameApp.app/Frameworks/XKAPI.framework/XKAPI',
+    'Applications/FrameApp.app/Frameworks/libswift_Concurrency.dylib',
+]
+for rel in companion_bins:
+    fp = root / rel
+    assert fp.is_file(), f'missing companion binary: {rel}'
+    mode = fp.stat().st_mode
+    assert (mode & 0o111) != 0, f'companion binary not executable ({oct(mode)}): {rel}'
+    info = verify_macho_slice(fp.read_bytes(), rel, 0x0)
+    results.append({'file': rel, 'mode': oct(mode & 0o777), 'slice': info})
+
 assert (root / 'Library/MobileSubstrate/DynamicLibraries/frame.plist').is_file()
 assert not (root / 'var/jb').exists(), 'unexpected /var/jb prefix inside roothide package'
 print(json.dumps(results, indent=2))

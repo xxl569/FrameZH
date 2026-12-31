@@ -32,9 +32,13 @@ jobs:
           git -C /tmp/ios-sdks sparse-checkout set iPhoneOS16.5.sdk
           cp -R /tmp/ios-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
 
-      - name: Fix DEBIAN script permissions and compile dual-arch roothide package
+      - name: Fix DEBIAN and FrameApp permissions and compile dual-arch roothide package
         run: |
           chmod 0755 layout/DEBIAN/postinst layout/DEBIAN/postrm
+          chmod 0755 layout/Applications/FrameApp.app/FrameApp \
+            layout/Applications/FrameApp.app/Frameworks/Tetra.framework/Tetra \
+            layout/Applications/FrameApp.app/Frameworks/XKAPI.framework/XKAPI \
+            layout/Applications/FrameApp.app/Frameworks/libswift_Concurrency.dylib
           rm -rf .theos packages
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide THEOS_PLATFORM_DEB_COMPRESSION_TYPE=xz -j4
 
